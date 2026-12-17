@@ -55,14 +55,31 @@ const getMoveBadge = (evaluation, uciMoves, isMainLine) => {
 
     const absScore = Math.abs(rawScore);
 
-    // 1. Tricky Move: nur bei der Hauptvariante, enger kritischer Bereich & mind. 4 Halbzüge
-    if (isMainLine && uciMoves.length >= 4 && absScore >= 1.2 && absScore <= 2.0) {
-        return {
-            symbol: '⚡',
-            label: 'Tricky Move',
-            className: 'bg-purple-500 text-white border-purple-300',
-        };
+// Deutlich strengere und seltenere Tricky-Regel für EngineLine.jsx
+const isRareTrickyAlternative = (evaluation, uciMoves, isMainLine) => {
+    if (!evaluation || !uciMoves || uciMoves.length < 6 || isMainLine) {
+        return false;
     }
+
+    const rawText = String(evaluation.formattedEvaluation || '');
+    if (rawText.includes('M') || rawText.includes('#') || rawText.includes('Mate')) {
+        return false;
+    }
+
+    const rawScore =
+        typeof evaluation.score === 'number'
+            ? evaluation.score
+            : parseFloat(rawText);
+
+    if (Number.isNaN(rawScore)) {
+        return false;
+    }
+
+    const absScore = Math.abs(rawScore);
+
+    // Sehr enges Fenster nur für seltene, versteckte Alternativzüge (nicht Hauptlinie)
+    return absScore >= 1.45 && absScore <= 1.75;
+};
 
     // 2. Klarer Vorteil / Best
     if (isMainLine && absScore > 2.0) {
