@@ -27,13 +27,13 @@ const uciMovesToSan = (initialFen, uciMoves) => {
     return formattedMoves;
 };
 
-// Prüft, ob eine Zugvariante als "Tricky Move" markiert werden soll
-const isTrickyLine = (evaluation, uciMoves) => {
-    if (!evaluation || !uciMoves || uciMoves.length < 2) {
+// Strengere Regel: Nur markieren, wenn es wirklich eine enge, kritische Stellung ist
+// und die Engine-Variante mindestens 4 Halbzüge lang ist
+const isTrickyLine = (evaluation, uciMoves, isMainLine) => {
+    if (!evaluation || !uciMoves || uciMoves.length < 4 || !isMainLine) {
         return false;
     }
 
-    // Falls evaluation einen numerischen Wert (z. B. in Bauern oder Centipawns) hat
     const rawScore =
         typeof evaluation.score === 'number'
             ? evaluation.score
@@ -45,8 +45,8 @@ const isTrickyLine = (evaluation, uciMoves) => {
 
     const absScore = Math.abs(rawScore);
 
-    // Kniffliger Bereich: nicht komplett gleich, aber auch kein reines Matt/Massaker
-    return absScore >= 0.35 && absScore <= 2.2;
+    // Nur bei einem klaren, aber noch nicht entschiedenen taktischen Vorteil (1.2 bis 2.0)
+    return absScore >= 1.2 && absScore <= 2.0;
 };
 
 export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMoveClick }) {
