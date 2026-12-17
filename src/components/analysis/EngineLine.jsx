@@ -27,26 +27,71 @@ const uciMovesToSan = (initialFen, uciMoves) => {
     return formattedMoves;
 };
 
-// Strengere Regel: Nur markieren, wenn es wirklich eine enge, kritische Stellung ist
-// und die Engine-Variante mindestens 4 Halbzüge lang ist
-const isTrickyLine = (evaluation, uciMoves, isMainLine) => {
-    if (!evaluation || !uciMoves || uciMoves.length < 4 || !isMainLine) {
-        return false;
+// Vergibt ein Chess.com-ähnliches Icon basierend auf der Engine-Bewertung
+const getMoveBadge = (evaluation, uciMoves, isMainLine) => {
+    if (!evaluation || !uciMoves || uciMoves.length === 0) {
+        return null;
+    }
+
+    const rawText = String(evaluation.formattedEvaluation || '');
+    const isMate = rawText.includes('M') || rawText.includes('#');
+
+    if (isMate && isMainLine) {
+        return {
+            symbol: '!!',
+            label: 'Brillant / Matt',
+            className: 'bg-cyan-500 text-slate-950 border-cyan-300',
+        };
     }
 
     const rawScore =
         typeof evaluation.score === 'number'
             ? evaluation.score
-            : parseFloat(evaluation.formattedEvaluation);
+            : parseFloat(rawText);
 
     if (Number.isNaN(rawScore)) {
-        return false;
+        return null;
     }
 
     const absScore = Math.abs(rawScore);
 
-    // Nur bei einem klaren, aber noch nicht entschiedenen taktischen Vorteil (1.2 bis 2.0)
-    return absScore >= 1.2 && absScore <= 2.0;
+    // 1. Tricky Move: nur bei der Hauptvariante, enger kritischer Bereich & mind. 4 Halbzüge
+    if (isMainLine && uciMoves.length >= 4 && absScore >= 1.2 && absScore <= 2.0) {
+        return {
+            symbol: '⚡',
+            label: 'Tricky Move',
+            className: 'bg-purple-500 text-white border-purple-300',
+        };
+    }
+
+    // 2. Klarer Vorteil / Best
+    if (isMainLine && absScore > 2.0) {
+        return {
+            symbol: '★',
+            label: 'Best',
+            className: 'bg-emerald-500 text-slate-950 border-emerald-300',
+        };
+    }
+
+    // 3. Ungenau / Knappe Stellung
+    if (!isMainLine && absScore >= 0.8 && absScore <= 1.8) {
+        return {
+            symbol: '?',
+            label: 'Mistake / Ungenau',
+            className: 'bg-amber-400 text-slate-950 border-amber-200',
+        };
+    }
+
+    // 4. Sehr schlechte Alternative
+    if (!isMainLine && absScore > 2.5) {
+        return {
+            symbol: '??',
+            label: 'Blunder',
+            className: 'bg-rose-600 text-white border-rose-300',
+        };
+    }
+
+    return null;
 };
 
 export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMoveClick }) {
@@ -63,10 +108,11 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
               : 'bg-slate-900 text-slate-100';
 
     const sanMoves = useMemo(() => uciMovesToSan(fen, uciMoves), [fen, uciMoves]);
-   const tricky = useMemo(
-    () => isTrickyLine(evaluation, uciMoves, isMainLine),
-    [evaluation, uciMoves, isMainLine]
-);
+    const badge = useMemo(
+        () => getMoveBadge(evaluation, uciMoves, isMainLine),
+        [evaluation, uciMoves, isMainLine]
+    );
+
     return (
         <div className="flex items-center hover:bg-slate-700 transition-colors text-base gap-2">
             <div
@@ -75,12 +121,12 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
                 {evaluation.formattedEvaluation}
             </div>
 
-            {tricky && (
+            {badge && (
                 <span
-                    title="Tricky Move: Knifflige Variante für den Gegner"
-                    className="text-xs font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 whitespace-nowrap"
+                    title={badge.label}
+                    className={`inline-flex items-center justify-center w-6 h-6 text-xs font-extrabold rounded-full border shrink-0 shadow-sm ${badge.className}`}
                 >
-                    Tricky
+                    {badge.symbol}
                 </span>
             )}
 
