@@ -2,6 +2,12 @@ import React, { useMemo } from 'react';
 import { useGameDerivedState } from '../../hooks/stores/useGameStore';
 import { Chess } from 'cm-chess';
 
+// Häufige erste Eröffnungszüge, damit z. B. 1. e4 / 1. d4 / 1. Nf3 direkt als Book erkannt werden
+const BOOK_OPENING_MOVES = new Set([
+    'e2e4', 'd2d4', 'c2c4', 'g1f3', 'b1c3', 'g2g3', 'b2b3', 'f2f4',
+    'e7e5', 'c7c5', 'e7e6', 'c7c6', 'd7d5', 'g8f6', 'd7d6', 'g7g6', 'b8c6',
+]);
+
 const uciMovesToSan = (initialFen, uciMoves) => {
     if (!initialFen || !uciMoves || uciMoves.length === 0) {
         return [];
@@ -27,8 +33,9 @@ const uciMovesToSan = (initialFen, uciMoves) => {
     return formattedMoves;
 };
 
-const isRareTrickyMove = (fen, evaluation, uciMoves, isMainLine) => {
-    if (isMainLine || !evaluation || !uciMoves || uciMoves.length < 4 || !fen) {
+// Prüft die 4 Tricky-Regeln + Ausschlüsse (sehr selten, nie der beste Zug)
+const isRareTrickyMove = (fen, halfmoveCount, evaluation, uciMoves, isMainLine) => {
+    if (isMainLine || halfmoveCount < 6 || !evaluation || !uciMoves || uciMoves.length < 5 || !fen) {
         return false;
     }
 
@@ -42,14 +49,11 @@ const isRareTrickyMove = (fen, evaluation, uciMoves, isMainLine) => {
             ? evaluation.score
             : parseFloat(rawText);
 
-    if (Number.isNaN(rawScore)) {
-        return false;
-    }
+    if (Number.isNaN(rawScore)) return false;
 
+    // 1. "It only costs a little"
     const absScore = Math.abs(rawScore);
-    if (absScore < 0.25 || absScore > 1.45) {
-        return false;
-    }
+    if (absScore < 0.25 || absScore > 1.25) return false;
 
     try {
         const board = new Chess(fen);
@@ -61,28 +65,24 @@ const isRareTrickyMove = (fen, evaluation, uciMoves, isMainLine) => {
         const move = board.move({ from, to, promotion });
         if (!move) return false;
 
-        // Kein bloßes Zurückziehen ohne Schlagzug/Schach
-        const isQuietRetreat = !move.captured && !move.san.includes('+') && !move.san.includes('#');
-        if (isQuietRetreat && absScore < 0.6) {
-            return false;
-        }
+        // Ausschluss 1: Simply taking a piece back (kurze Tauschvariante)
+        if (move.captured && uciMoves.length < 6) return false;
 
-        // Kein reines Zurückschlagen in kurzen Varianten
-        if (move.captured && uciMoves.length < 5) {
-            return false;
-        }
+        // Ausschluss 2: Moving a piece back to safety (ruhiger Rückzug ohne Schach/Schlag)
+        if (!move.captured && !move.san.includes('+') && !move.san.includes('#')) return false;
 
-        return Boolean(move.captured) || move.san.includes('+') || uciMoves.length >= 6;
+        return true;
     } catch {
         return false;
     }
 };
 
-const getMoveClassification = (fen, halfmoveCount, evaluation, uciMoves, isMainLine) => {
+export const classifyMoveBadge = (fen, halfmoveCount, evaluation, uciMoves, isMainLine) => {
     if (!evaluation || !uciMoves || uciMoves.length === 0) {
         return null;
     }
 
+    const firstUci = uciMoves[0];
     const rawText = String(evaluation.formattedEvaluation || '');
     const isMate = rawText.includes('M') || rawText.includes('#') || rawText.toLowerCase().includes('mate');
 
@@ -94,7 +94,17 @@ const getMoveClassification = (fen, halfmoveCount, evaluation, uciMoves, isMainL
     const hasScore = !Number.isNaN(rawScore);
     const absScore = hasScore ? Math.abs(rawScore) : 0;
 
-    // 1. Brilliant (!!)
+    // 1. Book (📖) – ZUERST prüfen, damit normale Eröffnungszüge (e4, d4, Nf3...) immer Book sind
+    if (halfmoveCount <= 8 && (BOOK_OPENING_MOVES.has(firstUci) || absScore <= 0.85)) {
+        return {
+            key: 'book',
+            symbol: '📖',
+            label: 'Book',
+            className: 'bg-amber-700 text-amber-100 border-amber-400',
+        };
+    }
+
+    // 2. Brilliant (!!)
     if (isMate || (isMainLine && hasScore && absScore >= 3.5 && uciMoves.length >= 4)) {
         return {
             key: 'brilliant',
@@ -104,8 +114,8 @@ const getMoveClassification = (fen, halfmoveCount, evaluation, uciMoves, isMainL
         };
     }
 
-    // 2. Tricky (!?) - selten, nie Hauptlinie
-    if (isRareTrickyMove(fen, evaluation, uciMoves, isMainLine)) {
+    // 3. Tricky (!?) – sehr selten, nie Hauptlinie
+    if (isRareTrickyMove(fen, halfmoveCount, evaluation, uciMoves, isMainLine)) {
         return {
             key: 'tricky',
             symbol: '!?',
@@ -114,7 +124,7 @@ const getMoveClassification = (fen, halfmoveCount, evaluation, uciMoves, isMainL
         };
     }
 
-    // 3. Best (★)
+    // 4. Best (★)
     if (isMainLine && hasScore && absScore >= 1.5) {
         return {
             key: 'best',
@@ -124,23 +134,13 @@ const getMoveClassification = (fen, halfmoveCount, evaluation, uciMoves, isMainL
         };
     }
 
-    // 4. Great (!)
+    // 5. Great (!)
     if (isMainLine && hasScore && absScore >= 0.7) {
         return {
             key: 'great',
             symbol: '!',
             label: 'Great',
             className: 'bg-sky-500 text-slate-950 border-sky-300',
-        };
-    }
-
-    // 5. Book (📖) - frühe Eröffnung mit ausgeglichener Stellung
-    if (halfmoveCount <= 10 && (!hasScore || absScore <= 0.6)) {
-        return {
-            key: 'book',
-            symbol: '📖',
-            label: 'Book',
-            className: 'bg-amber-700 text-amber-100 border-amber-400',
         };
     }
 
@@ -208,7 +208,7 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
 
     const sanMoves = useMemo(() => uciMovesToSan(fen, uciMoves), [fen, uciMoves]);
     const badge = useMemo(
-        () => getMoveClassification(fen, halfmoveCount, evaluation, uciMoves, isMainLine),
+        () => classifyMoveBadge(fen, halfmoveCount, evaluation, uciMoves, isMainLine),
         [fen, halfmoveCount, evaluation, uciMoves, isMainLine]
     );
 
