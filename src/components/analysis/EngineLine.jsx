@@ -63,8 +63,10 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
               : 'bg-slate-900 text-slate-100';
 
     const sanMoves = useMemo(() => uciMovesToSan(fen, uciMoves), [fen, uciMoves]);
-    const tricky = useMemo(() => isTrickyLine(evaluation, uciMoves), [evaluation, uciMoves]);
-
+   const tricky = useMemo(
+    () => isTrickyLine(evaluation, uciMoves, isMainLine),
+    [evaluation, uciMoves, isMainLine]
+);
     return (
         <div className="flex items-center hover:bg-slate-700 transition-colors text-base gap-2">
             <div
