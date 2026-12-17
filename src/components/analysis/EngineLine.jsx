@@ -27,13 +27,34 @@ const uciMovesToSan = (initialFen, uciMoves) => {
     return formattedMoves;
 };
 
+// Prüft, ob eine Zugvariante als "Tricky Move" markiert werden soll
+const isTrickyLine = (evaluation, uciMoves) => {
+    if (!evaluation || !uciMoves || uciMoves.length < 2) {
+        return false;
+    }
+
+    // Falls evaluation einen numerischen Wert (z. B. in Bauern oder Centipawns) hat
+    const rawScore =
+        typeof evaluation.score === 'number'
+            ? evaluation.score
+            : parseFloat(evaluation.formattedEvaluation);
+
+    if (Number.isNaN(rawScore)) {
+        return false;
+    }
+
+    const absScore = Math.abs(rawScore);
+
+    // Kniffliger Bereich: nicht komplett gleich, aber auch kein reines Matt/Massaker
+    return absScore >= 0.35 && absScore <= 2.2;
+};
+
 export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMoveClick }) {
     const { turn, halfmoveCount, fen } = useGameDerivedState();
 
     const baseHalfmoveCount = halfmoveCount;
     const baseIsBlackMove = turn === 'b';
 
-    // Determine background color based on winning color using our utility
     const evalBgColor =
         evaluation.advantage === 'equal'
             ? 'bg-slate-500 text-slate-100'
@@ -42,6 +63,7 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
               : 'bg-slate-900 text-slate-100';
 
     const sanMoves = useMemo(() => uciMovesToSan(fen, uciMoves), [fen, uciMoves]);
+    const tricky = useMemo(() => isTrickyLine(evaluation, uciMoves), [evaluation, uciMoves]);
 
     return (
         <div className="flex items-center hover:bg-slate-700 transition-colors text-base gap-2">
@@ -50,6 +72,16 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
             >
                 {evaluation.formattedEvaluation}
             </div>
+
+            {tricky && (
+                <span
+                    title="Tricky Move: Knifflige Variante für den Gegner"
+                    className="text-xs font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 whitespace-nowrap"
+                >
+                    Tricky
+                </span>
+            )}
+
             <div className="flex gap-1 text-slate-300 whitespace-nowrap overflow-x-auto scrollbar-none">
                 {sanMoves.map((san, idx) => {
                     const number = Math.floor((baseHalfmoveCount + idx) / 2) + 1;
