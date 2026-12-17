@@ -2,80 +2,103 @@ import React, { useMemo } from 'react';
 import { useGameDerivedState } from '../../hooks/stores/useGameStore';
 import { Chess } from 'cm-chess';
 
-const BADGES = {
+export const BADGES = {
     book: {
-        symbol: 'Book',
+        key: 'book',
+        symbol: '📖',
         label: 'Book',
         className: 'bg-amber-700 text-amber-100 border-amber-400',
     },
+    brilliant: {
+        key: 'brilliant',
+        symbol: '!!',
+        label: 'Brilliant',
+        className: 'bg-cyan-400 text-slate-950 border-cyan-200',
+    },
     best: {
+        key: 'best',
         symbol: '★',
         label: 'Best',
         className: 'bg-emerald-500 text-slate-950 border-emerald-200',
     },
     great: {
+        key: 'great',
         symbol: '!',
         label: 'Great',
         className: 'bg-sky-400 text-slate-950 border-sky-200',
     },
-    brilliant: {
-        symbol: '!!',
-        label: 'Brilliant',
-        className: 'bg-cyan-400 text-slate-950 border-cyan-200',
-    },
     tricky: {
+        key: 'tricky',
         symbol: '!?',
         label: 'Tricky',
         className: 'bg-purple-600 text-white border-purple-200',
     },
+    excellent: {
+        key: 'excellent',
+        symbol: '✓',
+        label: 'Excellent',
+        className: 'bg-teal-400 text-slate-950 border-teal-200',
+    },
     good: {
+        key: 'good',
         symbol: '·',
         label: 'Good',
         className: 'bg-slate-600 text-slate-100 border-slate-400',
     },
     inaccuracy: {
+        key: 'inaccuracy',
         symbol: '?!',
         label: 'Inaccuracy',
         className: 'bg-amber-300 text-slate-950 border-amber-100',
     },
     mistake: {
+        key: 'mistake',
         symbol: '?',
         label: 'Mistake',
         className: 'bg-orange-500 text-slate-950 border-orange-200',
     },
     blunder: {
+        key: 'blunder',
         symbol: '??',
         label: 'Blunder',
         className: 'bg-rose-600 text-white border-rose-300',
     },
 };
 
-const parseScore = (evaluation) => {
+const BOOK_OPENING_MOVES = new Set([
+    'e2e4', 'd2d4', 'c2c4', 'g1f3', 'b1c3', 'g2g3', 'b2b3', 'f2f4',
+    'e7e5', 'c7c5', 'e7e6', 'c7c6', 'd7d5', 'g8f6', 'd7d6', 'g7g6', 'b8c6',
+]);
+
+const parseNumericScore = (evaluation) => {
     if (!evaluation) return null;
     if (typeof evaluation.score === 'number' && !Number.isNaN(evaluation.score)) {
         return evaluation.score;
     }
-    const n = parseFloat(String(evaluation.formattedEvaluation || '').replace('+', ''));
-    return Number.isNaN(n) ? null : n;
+    const parsed = parseFloat(String(evaluation.formattedEvaluation || '').replace('+', ''));
+    return Number.isNaN(parsed) ? null : parsed;
 };
 
-// Prüft die 4 Tricky-Punkte + 2 Ausschlüsse aus der Checkliste (nie Hauptlinie, sehr selten)
-const isTrickyByChecklist = (fen, halfmoveCount, evaluation, uciMoves, isMainLine) => {
+// Prüft die 4 Tricky-Regeln + 2 Ausschlüsse
+export const isTrickyByChecklist = (fen, halfmoveCount, evaluation, uciMoves, isMainLine) => {
+    // Grundregel: Nie der beste Zug & nicht in der Eröffnung
     if (isMainLine || halfmoveCount < 6 || !fen || !uciMoves || uciMoves.length < 5) {
         return false;
     }
 
-    const raw = String(evaluation?.formattedEvaluation || '');
-    if (raw.includes('M') || raw.includes('#') || raw.toLowerCase().includes('mate')) {
+    const rawText = String(evaluation?.formattedEvaluation || '');
+    if (rawText.includes('M') || rawText.includes('#') || rawText.toLowerCase().includes('mate')) {
         return false;
     }
 
-    const score = parseScore(evaluation);
+    const score = parseNumericScore(evaluation);
     if (score === null) return false;
 
-    // 1. "It only costs a little" (keine großen Verluste)
+    // 1. "It only costs a little"
     const absScore = Math.abs(score);
-    if (absScore < 0.2 || absScore > 1.0) return false;
+    if (absScore < 0.2 || absScore > 1.0) {
+        return false;
+    }
 
     try {
         const board = new Chess(fen);
@@ -87,56 +110,64 @@ const isTrickyByChecklist = (fen, halfmoveCount, evaluation, uciMoves, isMainLin
         });
         if (!move) return false;
 
-        // X "Simply taking a piece back"
-        if (move.captured && uciMoves.length < 6) return false;
+        // X "Simply taking a piece back" (einfaches Zurückschlagen ausschließen)
+        if (move.captured && uciMoves.length < 6) {
+            return false;
+        }
 
-        // X "Moving a piece back to safety"
-        if (!move.captured && !move.san.includes('+') && !move.san.includes('#')) return false;
+        // X "Moving a piece back to safety" (ruhigen Rückzug ohne Angriff/Schach ausschließen)
+        if (!move.captured && !move.san.includes('+') && !move.san.includes('#')) {
+            return false;
+        }
 
-        // 2. Opfer oder Drohung (Schlagzug / Schach / tiefe taktische Linie)
-        const hasThreatOrSacrifice = Boolean(move.captured) || move.san.includes('+') || uciMoves.length >= 6;
-        if (!hasThreatOrSacrifice) return false;
+        // 2. "It's a sacrifice, or a threat (a fork, a mate threat)"
+        const isTacticalThreat = Boolean(move.captured) || move.san.includes('+') || uciMoves.length >= 6;
+        if (!isTacticalThreat) {
+            return false;
+        }
 
-        // 3 & 4. Ungewöhnlicher Zug, nicht der beste Zug der Engine
+        // 3 & 4. Ungewöhnliche Alternative abseits der Hauptlinie
         return true;
     } catch {
         return false;
     }
 };
 
-const getLineBadge = (fen, halfmoveCount, evaluation, uciMoves, isMainLine) => {
-    // In der Startstellung (0 gespielte Halbzüge) keine Ratings anzeigen
+export const classifyMoveBadge = (fen, halfmoveCount, evaluation, uciMoves, isMainLine) => {
+    // In der Grundstellung ohne gespielten Zug keine Badges anzeigen
     if (halfmoveCount === 0 || !evaluation || !uciMoves || uciMoves.length === 0) {
         return null;
     }
 
-    const raw = String(evaluation.formattedEvaluation || '');
-    const isMate = raw.includes('M') || raw.includes('#') || raw.toLowerCase().includes('mate');
-    const score = parseScore(evaluation);
-    const absScore = score !== null ? Math.abs(score) : null;
+    const firstUci = uciMoves[0];
+    const rawText = String(evaluation.formattedEvaluation || '');
+    const isMate = rawText.includes('M') || rawText.includes('#') || rawText.toLowerCase().includes('mate');
+    const score = parseNumericScore(evaluation);
 
-    // Frühe Eröffnung (bis Halbzug 8) -> Book
-    if (halfmoveCount <= 8 && !isMate && (absScore === null || absScore <= 0.8)) {
+    // 1. Book (Eröffnung) – unabhängig von der Engine-Punktzahl
+    if (halfmoveCount <= 8 && !isMate && BOOK_OPENING_MOVES.has(firstUci)) {
         return BADGES.book;
     }
 
-    // Tricky (!?) nach Checkliste
+    // 2. Hauptlinie = IMMER Best (oder Brilliant bei Matt)
+    if (isMainLine) {
+        if (isMate) return BADGES.brilliant;
+        return BADGES.best;
+    }
+
+    // 3. Tricky (!?) nach deiner Checkliste (selten, nur Nebenlinien)
     if (isTrickyByChecklist(fen, halfmoveCount, evaluation, uciMoves, isMainLine)) {
         return BADGES.tricky;
     }
 
-    // Hauptlinie (bester Engine-Zug)
-    if (isMainLine) {
-        if (isMate) return BADGES.brilliant;
-        if (absScore !== null && absScore >= 2.0) return BADGES.best;
-        if (absScore !== null && absScore >= 0.8) return BADGES.great;
-        return BADGES.good;
+    // 4. Nebenlinien: Fehler nur bei negativem Score (nie bei +3 Vorteil!)
+    if (score !== null) {
+        if (score <= -2.5) return BADGES.blunder;
+        if (score <= -1.3) return BADGES.mistake;
+        if (score <= -0.6) return BADGES.inaccuracy;
+        if (score >= 0.8) return BADGES.great;
+        if (score >= 0.25) return BADGES.excellent;
     }
-
-    // Nebenlinien: nur bei klarem Nachteil Inaccuracy / Mistake / Blunder (nie bei +3 Vorteil!)
-    if (score !== null && score <= -2.5) return BADGES.blunder;
-    if (score !== null && score <= -1.3) return BADGES.mistake;
-    if (score !== null && score <= -0.6) return BADGES.inaccuracy;
 
     return BADGES.good;
 };
@@ -155,6 +186,7 @@ const uciMovesToSan = (initialFen, uciMoves) => {
         if (!move) break;
         formattedMoves.push(move.san);
     }
+
     return formattedMoves;
 };
 
@@ -173,7 +205,7 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
 
     const sanMoves = useMemo(() => uciMovesToSan(fen, uciMoves), [fen, uciMoves]);
     const badge = useMemo(
-        () => getLineBadge(fen, halfmoveCount, evaluation, uciMoves, isMainLine),
+        () => classifyMoveBadge(fen, halfmoveCount, evaluation, uciMoves, isMainLine),
         [fen, halfmoveCount, evaluation, uciMoves, isMainLine]
     );
 
