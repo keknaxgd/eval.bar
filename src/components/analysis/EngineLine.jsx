@@ -2,41 +2,36 @@ import React, { useMemo } from 'react';
 import { useGameDerivedState } from '../../hooks/stores/useGameStore';
 import { Chess } from 'cm-chess';
 
-const BADGE_STYLES = {
-    brilliant: {
-        symbol: '!!',
-        label: 'Brilliant',
-        className: 'bg-cyan-400 text-slate-950 border-cyan-200',
+const BADGES = {
+    book: {
+        symbol: 'Book',
+        label: 'Book',
+        className: 'bg-amber-700 text-amber-100 border-amber-400',
     },
     best: {
         symbol: '★',
         label: 'Best',
-        className: 'bg-emerald-400 text-slate-950 border-emerald-200',
+        className: 'bg-emerald-500 text-slate-950 border-emerald-200',
     },
     great: {
         symbol: '!',
         label: 'Great',
         className: 'bg-sky-400 text-slate-950 border-sky-200',
     },
+    brilliant: {
+        symbol: '!!',
+        label: 'Brilliant',
+        className: 'bg-cyan-400 text-slate-950 border-cyan-200',
+    },
     tricky: {
         symbol: '!?',
         label: 'Tricky',
-        className: 'bg-purple-500 text-white border-purple-200',
-    },
-    excellent: {
-        symbol: '✓',
-        label: 'Excellent',
-        className: 'bg-teal-400 text-slate-950 border-teal-200',
+        className: 'bg-purple-600 text-white border-purple-200',
     },
     good: {
         symbol: '·',
         label: 'Good',
         className: 'bg-slate-600 text-slate-100 border-slate-400',
-    },
-    book: {
-        symbol: 'Book',
-        label: 'Book',
-        className: 'bg-amber-700 text-amber-100 border-amber-400',
     },
     inaccuracy: {
         symbol: '?!',
@@ -55,98 +50,112 @@ const BADGE_STYLES = {
     },
 };
 
-const parseNumericScore = (evaluation) => {
+const parseScore = (evaluation) => {
     if (!evaluation) return null;
     if (typeof evaluation.score === 'number' && !Number.isNaN(evaluation.score)) {
         return evaluation.score;
     }
-    const parsed = parseFloat(String(evaluation.formattedEvaluation || '').replace('+', ''));
-    return Number.isNaN(parsed) ? null : parsed;
+    const n = parseFloat(String(evaluation.formattedEvaluation || '').replace('+', ''));
+    return Number.isNaN(n) ? null : n;
 };
 
-const buildRatedMoves = (initialFen, uciMoves, evaluation, baseHalfmoveCount, isMainLine) => {
-    if (!initialFen || !uciMoves || uciMoves.length === 0) {
-        return [];
+// Prüft die 4 Tricky-Punkte + 2 Ausschlüsse aus der Checkliste (nie Hauptlinie, sehr selten)
+const isTrickyByChecklist = (fen, halfmoveCount, evaluation, uciMoves, isMainLine) => {
+    if (isMainLine || halfmoveCount < 6 || !fen || !uciMoves || uciMoves.length < 5) {
+        return false;
     }
 
-    // In der Grundstellung ohne gespielte Züge keine Ratings anzeigen
-    if (baseHalfmoveCount === 0 && !uciMoves.length) {
-        return [];
+    const raw = String(evaluation?.formattedEvaluation || '');
+    if (raw.includes('M') || raw.includes('#') || raw.toLowerCase().includes('mate')) {
+        return false;
     }
 
-    const rawText = String(evaluation?.formattedEvaluation || '');
-    const isMate = rawText.includes('M') || rawText.includes('#') || rawText.toLowerCase().includes('mate');
-    const score = parseNumericScore(evaluation);
+    const score = parseScore(evaluation);
+    if (score === null) return false;
+
+    // 1. "It only costs a little" (keine großen Verluste)
+    const absScore = Math.abs(score);
+    if (absScore < 0.2 || absScore > 1.0) return false;
+
+    try {
+        const board = new Chess(fen);
+        const uci = uciMoves[0];
+        const move = board.move({
+            from: uci.slice(0, 2),
+            to: uci.slice(2, 4),
+            promotion: uci.length > 4 ? uci.slice(4, 5) : '',
+        });
+        if (!move) return false;
+
+        // X "Simply taking a piece back"
+        if (move.captured && uciMoves.length < 6) return false;
+
+        // X "Moving a piece back to safety"
+        if (!move.captured && !move.san.includes('+') && !move.san.includes('#')) return false;
+
+        // 2. Opfer oder Drohung (Schlagzug / Schach / tiefe taktische Linie)
+        const hasThreatOrSacrifice = Boolean(move.captured) || move.san.includes('+') || uciMoves.length >= 6;
+        if (!hasThreatOrSacrifice) return false;
+
+        // 3 & 4. Ungewöhnlicher Zug, nicht der beste Zug der Engine
+        return true;
+    } catch {
+        return false;
+    }
+};
+
+const getLineBadge = (fen, halfmoveCount, evaluation, uciMoves, isMainLine) => {
+    // In der Startstellung (0 gespielte Halbzüge) keine Ratings anzeigen
+    if (halfmoveCount === 0 || !evaluation || !uciMoves || uciMoves.length === 0) {
+        return null;
+    }
+
+    const raw = String(evaluation.formattedEvaluation || '');
+    const isMate = raw.includes('M') || raw.includes('#') || raw.toLowerCase().includes('mate');
+    const score = parseScore(evaluation);
     const absScore = score !== null ? Math.abs(score) : null;
 
+    // Frühe Eröffnung (bis Halbzug 8) -> Book
+    if (halfmoveCount <= 8 && !isMate && (absScore === null || absScore <= 0.8)) {
+        return BADGES.book;
+    }
+
+    // Tricky (!?) nach Checkliste
+    if (isTrickyByChecklist(fen, halfmoveCount, evaluation, uciMoves, isMainLine)) {
+        return BADGES.tricky;
+    }
+
+    // Hauptlinie (bester Engine-Zug)
+    if (isMainLine) {
+        if (isMate) return BADGES.brilliant;
+        if (absScore !== null && absScore >= 2.0) return BADGES.best;
+        if (absScore !== null && absScore >= 0.8) return BADGES.great;
+        return BADGES.good;
+    }
+
+    // Nebenlinien: nur bei klarem Nachteil Inaccuracy / Mistake / Blunder (nie bei +3 Vorteil!)
+    if (score !== null && score <= -2.5) return BADGES.blunder;
+    if (score !== null && score <= -1.3) return BADGES.mistake;
+    if (score !== null && score <= -0.6) return BADGES.inaccuracy;
+
+    return BADGES.good;
+};
+
+const uciMovesToSan = (initialFen, uciMoves) => {
+    if (!initialFen || !uciMoves || uciMoves.length === 0) return [];
+    const formattedMoves = [];
     const position = new Chess(initialFen);
-    const rated = [];
 
-    uciMoves.forEach((uciMove, idx) => {
-        const from = uciMove.substring(0, 2);
-        const to = uciMove.substring(2, 4);
-        const promotion = uciMove.length > 4 ? uciMove.substring(4, 5) : '';
-
-        const move = position.move({ from, to, promotion });
-        if (!move) {
-            return;
-        }
-
-        const moveHalfmove = baseHalfmoveCount + idx;
-        let badgeKey = null;
-
-        // Badges nur sinnvoll auf die ersten Züge der Variante setzen und nie vor Zugbeginn
-        if (idx <= 1) {
-            const isOpeningBook =
-                moveHalfmove < 8 &&
-                !move.captured &&
-                !move.san.includes('+') &&
-                !move.san.includes('#') &&
-                (absScore === null || absScore <= 0.65);
-
-            const isTrickyCandidate =
-                !isMainLine &&
-                moveHalfmove >= 6 &&
-                !isMate &&
-                absScore !== null &&
-                absScore >= 0.35 &&
-                absScore <= 1.2 &&
-                uciMoves.length >= 6 &&
-                (Boolean(move.captured) || move.san.includes('+')) &&
-                !(Boolean(move.captured) && uciMoves.length < 6);
-
-            if (isOpeningBook) {
-                badgeKey = 'book';
-            } else if (isTrickyCandidate) {
-                badgeKey = 'tricky';
-            } else if (isMate && isMainLine && idx === 0) {
-                badgeKey = 'brilliant';
-            } else if (isMainLine && absScore !== null && absScore >= 2.0 && idx === 0) {
-                badgeKey = 'best';
-            } else if (isMainLine && absScore !== null && absScore >= 0.8 && idx === 0) {
-                badgeKey = 'great';
-            } else if (!isMainLine && absScore !== null && absScore >= 2.5 && idx === 0) {
-                badgeKey = 'blunder';
-            } else if (!isMainLine && absScore !== null && absScore >= 1.4 && idx === 0) {
-                badgeKey = 'mistake';
-            } else if (!isMainLine && absScore !== null && absScore >= 0.6 && idx === 0) {
-                badgeKey = 'inaccuracy';
-            } else if (idx === 0 && absScore !== null && absScore >= 0.25) {
-                badgeKey = 'excellent';
-            } else if (idx === 0) {
-                badgeKey = 'good';
-            }
-        }
-
-        rated.push({
-            san: move.san,
-            from,
-            to,
-            badge: badgeKey ? BADGE_STYLES[badgeKey] : null,
+    for (const uciMove of uciMoves) {
+        const move = position.move({
+            from: uciMove.slice(0, 2),
+            to: uciMove.slice(2, 4),
+            promotion: uciMove.length > 4 ? uciMove.slice(4, 5) : '',
         });
-    });
-
-    return rated;
+        if (!move) break;
+        formattedMoves.push(move.san);
+    }
+    return formattedMoves;
 };
 
 export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMoveClick }) {
@@ -162,12 +171,11 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
               ? 'bg-slate-100 text-slate-900'
               : 'bg-slate-900 text-slate-100';
 
-    const ratedMoves = useMemo(
-        () => buildRatedMoves(fen, uciMoves, evaluation, baseHalfmoveCount, isMainLine),
-        [fen, uciMoves, evaluation, baseHalfmoveCount, isMainLine]
+    const sanMoves = useMemo(() => uciMovesToSan(fen, uciMoves), [fen, uciMoves]);
+    const badge = useMemo(
+        () => getLineBadge(fen, halfmoveCount, evaluation, uciMoves, isMainLine),
+        [fen, halfmoveCount, evaluation, uciMoves, isMainLine]
     );
-
-    const sanMoves = useMemo(() => ratedMoves.map((m) => m.san), [ratedMoves]);
 
     return (
         <div className="flex items-center hover:bg-slate-700 transition-colors text-base gap-2">
@@ -177,36 +185,35 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
                 {evaluation.formattedEvaluation}
             </div>
 
-            <div className="flex items-center gap-1.5 text-slate-300 whitespace-nowrap overflow-x-auto scrollbar-none">
-                {ratedMoves.map((item, idx) => {
+            {badge && (
+                <span
+                    title={badge.label}
+                    className={`inline-flex items-center justify-center min-w-6 h-5 px-1.5 text-xs font-extrabold rounded-full border shrink-0 shadow-sm ${badge.className}`}
+                >
+                    {badge.symbol}
+                </span>
+            )}
+
+            <div className="flex gap-1 text-slate-300 whitespace-nowrap overflow-x-auto scrollbar-none">
+                {sanMoves.map((san, idx) => {
                     const number = Math.floor((baseHalfmoveCount + idx) / 2) + 1;
                     const isBlackMove = baseIsBlackMove ? idx % 2 === 0 : idx % 2 === 1;
                     const showMoveNumber = !isBlackMove || idx === 0;
 
                     return (
-                        <div key={idx} className="inline-flex items-center gap-1 flex-none">
-                            <button
-                                onClick={() => onMoveClick(sanMoves.slice(0, idx + 1))}
-                                className="hover:text-slate-100 hover:underline transition-colors"
-                            >
-                                {showMoveNumber && (
-                                    <span className="text-slate-500 mr-1">
-                                        {number}
-                                        {isBlackMove ? '...' : '.'}
-                                    </span>
-                                )}
-                                {item.san}
-                            </button>
-
-                            {item.badge && (
-                                <span
-                                    title={item.badge.label}
-                                    className={`inline-flex items-center justify-center min-w-5 h-5 px-1 text-[11px] font-extrabold rounded-full border leading-none ${item.badge.className}`}
-                                >
-                                    {item.badge.symbol}
+                        <button
+                            key={idx}
+                            onClick={() => onMoveClick(sanMoves.slice(0, idx + 1))}
+                            className="hover:text-slate-100 hover:underline transition-colors flex-none"
+                        >
+                            {showMoveNumber && (
+                                <span className="text-slate-500 mr-1">
+                                    {number}
+                                    {isBlackMove ? '...' : '.'}
                                 </span>
                             )}
-                        </div>
+                            {san}
+                        </button>
                     );
                 })}
             </div>
