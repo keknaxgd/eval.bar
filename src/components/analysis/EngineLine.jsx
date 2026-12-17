@@ -27,42 +27,15 @@ const uciMovesToSan = (initialFen, uciMoves) => {
     return formattedMoves;
 };
 
-// Vergibt ein Chess.com-ähnliches Icon basierend auf der Engine-Bewertung
-const getMoveBadge = (evaluation, uciMoves, isMainLine) => {
-    if (!evaluation || !uciMoves || uciMoves.length === 0) {
-        return null;
-    }
-
-    const rawText = String(evaluation.formattedEvaluation || '');
-    const isMate = rawText.includes('M') || rawText.includes('#');
-
-    if (isMate && isMainLine) {
-        return {
-            symbol: '!!',
-            label: 'Brillant / Matt',
-            className: 'bg-cyan-500 text-slate-950 border-cyan-300',
-        };
-    }
-
-    const rawScore =
-        typeof evaluation.score === 'number'
-            ? evaluation.score
-            : parseFloat(rawText);
-
-    if (Number.isNaN(rawScore)) {
-        return null;
-    }
-
-    const absScore = Math.abs(rawScore);
-
-// Deutlich strengere und seltenere Tricky-Regel für EngineLine.jsx
-const isRareTrickyAlternative = (evaluation, uciMoves, isMainLine) => {
-    if (!evaluation || !uciMoves || uciMoves.length < 6 || isMainLine) {
+// Prüft die Tricky (!?) Bedingungen möglichst nah an der 4-Punkte-Checkliste + Ausschlüssen
+const isTrickyExclamationQuestion = (fen, evaluation, uciMoves, isMainLine) => {
+    // 1. Nie der beste Zug auf dem Brett
+    if (isMainLine || !evaluation || !uciMoves || uciMoves.length < 5) {
         return false;
     }
 
     const rawText = String(evaluation.formattedEvaluation || '');
-    if (rawText.includes('M') || rawText.includes('#') || rawText.includes('Mate')) {
+    if (rawText.includes('M') || rawText.includes('#') || rawText.toLowerCase().includes('mate')) {
         return false;
     }
 
@@ -75,40 +48,48 @@ const isRareTrickyAlternative = (evaluation, uciMoves, isMainLine) => {
         return false;
     }
 
+    // 2. "It only costs a little" -> nur ein kleiner Nachteil / kein grober Fehler
     const absScore = Math.abs(rawScore);
-
-    // Sehr enges Fenster nur für seltene, versteckte Alternativzüge (nicht Hauptlinie)
-    return absScore >= 1.45 && absScore <= 1.75;
-};
-
-    // 2. Klarer Vorteil / Best
-    if (isMainLine && absScore > 2.0) {
-        return {
-            symbol: '★',
-            label: 'Best',
-            className: 'bg-emerald-500 text-slate-950 border-emerald-300',
-        };
+    if (absScore < 0.25 || absScore > 1.15) {
+        return false;
     }
 
-    // 3. Ungenau / Knappe Stellung
-    if (!isMainLine && absScore >= 0.8 && absScore <= 1.8) {
-        return {
-            symbol: '?',
-            label: 'Mistake / Ungenau',
-            className: 'bg-amber-400 text-slate-950 border-amber-200',
-        };
-    }
+    // 3. Ausschlüsse prüfen: kein einfaches Zurückschlagen oder reines Zurückziehen
+    if (!fen) return false;
 
-    // 4. Sehr schlechte Alternative
-    if (!isMainLine && absScore > 2.5) {
-        return {
-            symbol: '??',
-            label: 'Blunder',
-            className: 'bg-rose-600 text-white border-rose-300',
-        };
-    }
+    try {
+        const board = new Chess(fen);
+        const firstUci = uciMoves[0];
+        const from = firstUci.substring(0, 2);
+        const to = firstUci.substring(2, 4);
+        const promotion = firstUci.length > 4 ? firstUci.substring(4, 5) : '';
 
-    return null;
+        const move = board.move({ from, to, promotion });
+        if (!move) return false;
+
+        // "Simply taking a piece back" ausschließen, wenn es nur ein reiner Tausch ohne Folge-Taktik ist
+        const isSimpleRecapture = Boolean(move.captured) && uciMoves.length < 6;
+        if (isSimpleRecapture) {
+            return false;
+        }
+
+        // "Moving a piece back to safety" grob ausschließen (kein Schlagzug & kein Schach)
+        const isQuietRetreat = !move.captured && !move.san.includes('+') && !move.san.includes('#');
+        if (isQuietRetreat) {
+            return false;
+        }
+
+        // 4. Seltenheit / unüblicher Zug: Rand-/Flanken- oder Bauern-/Figurenzug mit Tiefe
+        const isRareOrUnusual =
+            ['a', 'h', '1', '8'].includes(to[0]) ||
+            ['a', 'h', '1', '8'].includes(to[1]) ||
+            Boolean(move.captured) ||
+            move.san.includes('+');
+
+        return isRareOrUnusual;
+    } catch {
+        return false;
+    }
 };
 
 export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMoveClick }) {
@@ -125,9 +106,9 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
               : 'bg-slate-900 text-slate-100';
 
     const sanMoves = useMemo(() => uciMovesToSan(fen, uciMoves), [fen, uciMoves]);
-    const badge = useMemo(
-        () => getMoveBadge(evaluation, uciMoves, isMainLine),
-        [evaluation, uciMoves, isMainLine]
+    const isTricky = useMemo(
+        () => isTrickyExclamationQuestion(fen, evaluation, uciMoves, isMainLine),
+        [fen, evaluation, uciMoves, isMainLine]
     );
 
     return (
@@ -138,12 +119,12 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
                 {evaluation.formattedEvaluation}
             </div>
 
-            {badge && (
+            {isTricky && (
                 <span
-                    title={badge.label}
-                    className={`inline-flex items-center justify-center w-6 h-6 text-xs font-extrabold rounded-full border shrink-0 shadow-sm ${badge.className}`}
+                    title="Tricky (!?): Kostet nur wenig, ist nicht der beste Zug und erzeugt eine knifflige Drohung"
+                    className="inline-flex items-center justify-center px-1.5 h-6 text-xs font-extrabold rounded-full bg-purple-600 text-white border border-purple-300 shrink-0 shadow-sm"
                 >
-                    {badge.symbol}
+                    !?
                 </span>
             )}
 
