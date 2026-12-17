@@ -27,10 +27,8 @@ const uciMovesToSan = (initialFen, uciMoves) => {
     return formattedMoves;
 };
 
-// Prüft die Tricky (!?) Bedingungen möglichst nah an der 4-Punkte-Checkliste + Ausschlüssen
-const isTrickyExclamationQuestion = (fen, evaluation, uciMoves, isMainLine) => {
-    // 1. Nie der beste Zug auf dem Brett
-    if (isMainLine || !evaluation || !uciMoves || uciMoves.length < 5) {
+const isRareTrickyMove = (fen, evaluation, uciMoves, isMainLine) => {
+    if (isMainLine || !evaluation || !uciMoves || uciMoves.length < 4 || !fen) {
         return false;
     }
 
@@ -48,14 +46,10 @@ const isTrickyExclamationQuestion = (fen, evaluation, uciMoves, isMainLine) => {
         return false;
     }
 
-    // 2. "It only costs a little" -> nur ein kleiner Nachteil / kein grober Fehler
     const absScore = Math.abs(rawScore);
-    if (absScore < 0.25 || absScore > 1.15) {
+    if (absScore < 0.25 || absScore > 1.45) {
         return false;
     }
-
-    // 3. Ausschlüsse prüfen: kein einfaches Zurückschlagen oder reines Zurückziehen
-    if (!fen) return false;
 
     try {
         const board = new Chess(fen);
@@ -67,29 +61,136 @@ const isTrickyExclamationQuestion = (fen, evaluation, uciMoves, isMainLine) => {
         const move = board.move({ from, to, promotion });
         if (!move) return false;
 
-        // "Simply taking a piece back" ausschließen, wenn es nur ein reiner Tausch ohne Folge-Taktik ist
-        const isSimpleRecapture = Boolean(move.captured) && uciMoves.length < 6;
-        if (isSimpleRecapture) {
-            return false;
-        }
-
-        // "Moving a piece back to safety" grob ausschließen (kein Schlagzug & kein Schach)
+        // Kein bloßes Zurückziehen ohne Schlagzug/Schach
         const isQuietRetreat = !move.captured && !move.san.includes('+') && !move.san.includes('#');
-        if (isQuietRetreat) {
+        if (isQuietRetreat && absScore < 0.6) {
             return false;
         }
 
-        // 4. Seltenheit / unüblicher Zug: Rand-/Flanken- oder Bauern-/Figurenzug mit Tiefe
-        const isRareOrUnusual =
-            ['a', 'h', '1', '8'].includes(to[0]) ||
-            ['a', 'h', '1', '8'].includes(to[1]) ||
-            Boolean(move.captured) ||
-            move.san.includes('+');
+        // Kein reines Zurückschlagen in kurzen Varianten
+        if (move.captured && uciMoves.length < 5) {
+            return false;
+        }
 
-        return isRareOrUnusual;
+        return Boolean(move.captured) || move.san.includes('+') || uciMoves.length >= 6;
     } catch {
         return false;
     }
+};
+
+const getMoveClassification = (fen, halfmoveCount, evaluation, uciMoves, isMainLine) => {
+    if (!evaluation || !uciMoves || uciMoves.length === 0) {
+        return null;
+    }
+
+    const rawText = String(evaluation.formattedEvaluation || '');
+    const isMate = rawText.includes('M') || rawText.includes('#') || rawText.toLowerCase().includes('mate');
+
+    const rawScore =
+        typeof evaluation.score === 'number'
+            ? evaluation.score
+            : parseFloat(rawText);
+
+    const hasScore = !Number.isNaN(rawScore);
+    const absScore = hasScore ? Math.abs(rawScore) : 0;
+
+    // 1. Brilliant (!!)
+    if (isMate || (isMainLine && hasScore && absScore >= 3.5 && uciMoves.length >= 4)) {
+        return {
+            key: 'brilliant',
+            symbol: '!!',
+            label: 'Brilliant',
+            className: 'bg-cyan-500 text-slate-950 border-cyan-300',
+        };
+    }
+
+    // 2. Tricky (!?) - selten, nie Hauptlinie
+    if (isRareTrickyMove(fen, evaluation, uciMoves, isMainLine)) {
+        return {
+            key: 'tricky',
+            symbol: '!?',
+            label: 'Tricky',
+            className: 'bg-purple-600 text-white border-purple-300',
+        };
+    }
+
+    // 3. Best (★)
+    if (isMainLine && hasScore && absScore >= 1.5) {
+        return {
+            key: 'best',
+            symbol: '★',
+            label: 'Best',
+            className: 'bg-emerald-500 text-slate-950 border-emerald-300',
+        };
+    }
+
+    // 4. Great (!)
+    if (isMainLine && hasScore && absScore >= 0.7) {
+        return {
+            key: 'great',
+            symbol: '!',
+            label: 'Great',
+            className: 'bg-sky-500 text-slate-950 border-sky-300',
+        };
+    }
+
+    // 5. Book (📖) - frühe Eröffnung mit ausgeglichener Stellung
+    if (halfmoveCount <= 10 && (!hasScore || absScore <= 0.6)) {
+        return {
+            key: 'book',
+            symbol: '📖',
+            label: 'Book',
+            className: 'bg-amber-700 text-amber-100 border-amber-400',
+        };
+    }
+
+    // 6. Blunder (??)
+    if (!isMainLine && hasScore && absScore >= 2.5) {
+        return {
+            key: 'blunder',
+            symbol: '??',
+            label: 'Blunder',
+            className: 'bg-rose-600 text-white border-rose-300',
+        };
+    }
+
+    // 7. Mistake (?)
+    if (!isMainLine && hasScore && absScore >= 1.4) {
+        return {
+            key: 'mistake',
+            symbol: '?',
+            label: 'Mistake',
+            className: 'bg-orange-500 text-slate-950 border-orange-200',
+        };
+    }
+
+    // 8. Inaccuracy (?!)
+    if (!isMainLine && hasScore && absScore >= 0.6) {
+        return {
+            key: 'inaccuracy',
+            symbol: '?!',
+            label: 'Inaccuracy',
+            className: 'bg-yellow-400 text-slate-950 border-yellow-200',
+        };
+    }
+
+    // 9. Excellent (✓)
+    if (hasScore && absScore >= 0.25) {
+        return {
+            key: 'excellent',
+            symbol: '✓',
+            label: 'Excellent',
+            className: 'bg-teal-500 text-slate-950 border-teal-200',
+        };
+    }
+
+    // 10. Good (·)
+    return {
+        key: 'good',
+        symbol: '·',
+        label: 'Good',
+        className: 'bg-slate-600 text-slate-100 border-slate-400',
+    };
 };
 
 export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMoveClick }) {
@@ -106,9 +207,9 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
               : 'bg-slate-900 text-slate-100';
 
     const sanMoves = useMemo(() => uciMovesToSan(fen, uciMoves), [fen, uciMoves]);
-    const isTricky = useMemo(
-        () => isTrickyExclamationQuestion(fen, evaluation, uciMoves, isMainLine),
-        [fen, evaluation, uciMoves, isMainLine]
+    const badge = useMemo(
+        () => getMoveClassification(fen, halfmoveCount, evaluation, uciMoves, isMainLine),
+        [fen, halfmoveCount, evaluation, uciMoves, isMainLine]
     );
 
     return (
@@ -119,12 +220,12 @@ export function EngineLine({ uciMoves, evaluation, isMainLine, isLastLine, onMov
                 {evaluation.formattedEvaluation}
             </div>
 
-            {isTricky && (
+            {badge && (
                 <span
-                    title="Tricky (!?): Kostet nur wenig, ist nicht der beste Zug und erzeugt eine knifflige Drohung"
-                    className="inline-flex items-center justify-center px-1.5 h-6 text-xs font-extrabold rounded-full bg-purple-600 text-white border border-purple-300 shrink-0 shadow-sm"
+                    title={badge.label}
+                    className={`inline-flex items-center justify-center min-w-6 h-6 px-1.5 text-xs font-extrabold rounded-full border shrink-0 shadow-sm ${badge.className}`}
                 >
-                    !?
+                    {badge.symbol}
                 </span>
             )}
 
